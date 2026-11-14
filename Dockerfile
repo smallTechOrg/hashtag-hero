@@ -11,6 +11,8 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 COPY . .
 RUN uv sync --frozen --no-dev
+# frontend/vendor is git-ignored (so it is not in the build context); fetch three.js into the image
+RUN python -m hero.tools.vendor_three
 ENV HERO_DATA_DIR=/data HERO_HOST=0.0.0.0 PORT=8080
 EXPOSE 8080
 ENTRYPOINT ["/app/deploy/entrypoint.sh"]
