@@ -23,10 +23,11 @@ gcloud sql users create hero --instance=hero --password='CHOOSE-A-PASSWORD'
 (project `ai-agent-boilerplate0`, `us-central1`) on every push to `main` or the v0.1 feature branch, or by hand from
 the Actions tab. Auth is keyless (Workload Identity Federation, provider `hero-github`, service account
 `github-actions-deployer`). The service runs as its own account `hero-run` (Terraform in smallTechOrg/infra,
-`product_hero.tf`: log and metric writing, object read/write on the data bucket, read access to `hero-router0-api-key`).
-The app's secrets live in GitHub repository secrets and are passed to the service as plain environment variables:
-`HERO_GOOGLE_MAPS_API_KEY`, `HERO_ADMIN_PASSWORD`, `HERO_DATABASE_URL`. Since 2026-12-02 production calls Claude through
-router0 and has no Anthropic keys (`HERO_ANTHROPIC_*` were removed). To deploy from a shell instead, export those and run
+`product_hero.tf`: log and metric writing, object read/write on the data bucket, read access to hero's secrets).
+The app's secrets live in Secret Manager and the deploy mounts them as environment variables (no plain values):
+`hero-admin-password` -> `HERO_ADMIN_PASSWORD`, `hero-database-url` -> `HERO_DATABASE_URL`, `hero-google-maps-key` ->
+`HERO_GOOGLE_MAPS_API_KEY`. To change one, add a version to the secret and deploy again. Since 2026-12-02 production calls
+Claude through router0 and has no Anthropic keys (`HERO_ANTHROPIC_*` were removed). To deploy from a shell instead, run
 `PROJECT=... REGION=us-central1 BUCKET=... ./deploy/cloudrun.sh`.
 
 ## LLM provider: switching to router0

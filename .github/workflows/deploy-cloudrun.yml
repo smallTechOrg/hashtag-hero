@@ -1,8 +1,9 @@
 # Deploys #hero to Cloud Run automatically on every push to main or the v0.1 feature branch, after the tests pass.
 # Deployments go only through this workflow (push, or by hand: Actions -> deploy-cloud-run -> "Run workflow"); never deploy to GCP directly from a workstation.
 # Auth is keyless (Workload Identity Federation, provider `hero-github` in pool `github`, restricted to this repo).
-# The service runs as hero-run. Secrets: GitHub repository secrets HERO_GOOGLE_MAPS_API_KEY, HERO_ADMIN_PASSWORD,
-# HERO_DATABASE_URL; the router0 key is the Secret Manager secret hero-router0-api-key, mounted as HERO_LLM_API_KEY.
+# The service runs as hero-run. Its secrets are Secret Manager secrets that deploy/cloudrun.sh mounts (hero-admin-password,
+# hero-database-url, hero-google-maps-key, and the router0 key hero-router0-api-key as HERO_LLM_API_KEY); none are
+# GitHub secrets.
 # hero calls Claude through router0 (HERO_LLM_BASE_URL, HERO_LLM_MODEL below); it no longer has Anthropic keys.
 name: deploy-cloud-run
 on:
@@ -51,9 +52,6 @@ jobs:
           PROJECT: ai-agent-boilerplate0
           REGION: us-central1
           BUCKET: hero-data-ai-agent-boilerplate0
-          HERO_GOOGLE_MAPS_API_KEY: ${{ secrets.HERO_GOOGLE_MAPS_API_KEY }}
-          HERO_ADMIN_PASSWORD: ${{ secrets.HERO_ADMIN_PASSWORD }}
-          HERO_DATABASE_URL: ${{ secrets.HERO_DATABASE_URL }}
           HERO_LLM_BASE_URL: https://api.router0.smalltech.in/v1
           HERO_LLM_MODEL: claude-sonnet-5-5
         run: ./deploy/cloudrun.sh
