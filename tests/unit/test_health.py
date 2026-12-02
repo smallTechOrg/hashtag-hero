@@ -71,10 +71,10 @@ def test_strip_inline_comment_keeps_hash_not_preceded_by_whitespace():
 
 def test_secret_fields_are_never_comment_stripped(monkeypatch):
     monkeypatch.setenv("HERO_ADMIN_PASSWORD", "top #secret # really")
-    monkeypatch.setenv("HERO_ANTHROPIC_API_KEY", "sk-ant-abc#def")
+    monkeypatch.setenv("HERO_LLM_API_KEY", "r0-abc#def")
     s = Settings()
     assert s.admin_password.get_secret_value() == "top #secret # really"
-    assert s.anthropic_api_key.get_secret_value() == "sk-ant-abc#def"
+    assert s.llm_api_key.get_secret_value() == "r0-abc#def"
     reset_settings()
 
 

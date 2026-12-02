@@ -26,7 +26,7 @@ from PIL import Image, ImageDraw
 from pydantic import BaseModel, Field
 
 from hero.config import STRUCTURED_MODES, ConfigError, get_settings
-from hero.llm.anthropic_client import AnthropicClient
+from hero.llm.openai_compat_client import OpenAICompatClient
 from hero.llm.factory import make_llm_client
 from hero.llm.budget import BudgetGuard
 from hero.llm.errors import BudgetExceeded, SchemaValidationError, UnknownModelError, UpstreamError
@@ -90,7 +90,7 @@ class _ProbeGuard(BudgetGuard):
         self.records.append(call)
 
 
-def probe(client: AnthropicClient, run_id: str, schema: type[BaseModel], model: str, mode: str) -> tuple[bool, float, str]:
+def probe(client: OpenAICompatClient, run_id: str, schema: type[BaseModel], model: str, mode: str) -> tuple[bool, float, str]:
     try:
         _, usage = client.vision_json(run_id=run_id, step="check_structured", images=[_image()], prompt=PROMPT,
                                       schema=schema, model=model, prompt_name="check_structured",

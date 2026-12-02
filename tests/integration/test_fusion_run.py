@@ -1,7 +1,7 @@
 """run_fusion end to end on the test DB with the recorded Google transport and ReplayLLM (spec/capabilities/model-fusion.md).
 
 No Anthropic spend: perception answers come from ``tests/fixtures/extractions`` through ``ReplayLLM``; the
-``PricedReplay`` wrapper writes ``llm_calls`` rows (and enforces the budget) the way ``AnthropicClient`` does, so cost
+``PricedReplay`` wrapper writes ``llm_calls`` rows (and enforces the budget) the way ``OpenAICompatClient`` does, so cost
 accounting, the budget guard and the ``llm.call`` log line are exercised for real.
 """
 
@@ -32,7 +32,7 @@ PER_CALL_USD = 0.02  # what PricedReplay charges per call (input/output token sp
 
 
 class PricedReplay(ReplayLLM):
-    """ReplayLLM + the BudgetGuard bookkeeping of AnthropicClient: check before, ``llm_calls`` row + log after."""
+    """ReplayLLM + the BudgetGuard bookkeeping of OpenAICompatClient: check before, ``llm_calls`` row + log after."""
 
     def __init__(self, guard: BudgetGuard, **kw):
         super().__init__(**kw)
@@ -365,7 +365,7 @@ def test_invalid_street_batch_is_skipped_stays_unfused_and_is_picked_up_next_run
 
 
 def test_every_perception_call_failing_fails_the_run_and_publishes_nothing(world):
-    boom = UpstreamError("Anthropic rejected the key (test)", kind="anthropic", status=401)
+    boom = UpstreamError("router0 rejected the key (test)", kind="llm_gateway", status=401)
     llm = world.llm(overhead=boom, street=boom, critique=boom)
 
     run = world.run(overrides=FORWARD_BACK, llm=llm)
@@ -478,7 +478,7 @@ def test_overview_failure_fails_the_run_and_the_segment_still_gets_the_labelled_
 def test_a_failed_rerun_never_replaces_the_published_scene(world):
     world.run(overrides=FORWARD_BACK)
     before = world.segment().scene.model_dump_json()
-    boom = UpstreamError("Anthropic is down (test)", kind="anthropic", status=529)
+    boom = UpstreamError("router0 is down (test)", kind="llm_gateway", status=529)
 
     run = world.run(overrides=ALL_FOUR, llm=world.llm(street=boom, critique=boom))
 

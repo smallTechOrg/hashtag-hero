@@ -48,7 +48,7 @@ Components:
 - **Imagery** (`hero.imagery`) — Google (Static Maps, Street View metadata+image), Nominatim and
   Overpass fetchers behind a content-addressed disk cache; every Google request counted and
   logged whether hit or miss; acquisition turns each image into an `observation` row.
-- **LLM layer** (`hero.llm`) — one internal client; Anthropic adapter with the workspace header,
+- **LLM layer** (`hero.llm`) — one internal client; router0 (OpenAI-compatible) adapter with
   retry/backoff, per-call token→USD pricing, budget guard, and three structured-output modes
   (`forced_tool`, `auto_tool`, `json_text`) so newer model slugs that reject forced `tool_choice`
   still work.
@@ -107,8 +107,9 @@ Environment variables (`.env.example` must list all; secrets never printed):
 
 | Var | Default | Purpose |
 |---|---|---|
-| `HERO_ANTHROPIC_API_KEY` | — (required) | Anthropic key |
-| `HERO_ANTHROPIC_WORKSPACE_ID` | — (required) | sent as `anthropic-workspace-id` on every Anthropic request |
+| `HERO_LLM_API_KEY` | — (required) | hero's router0 key; every LLM call goes through router0 (OpenAI-compatible). The direct Anthropic adapter was removed on 2026-12-02 |
+| `HERO_LLM_BASE_URL` | `https://api.router0.smalltech.in/v1` | router0 |
+| `HERO_LLM_MODEL` | `claude-sonnet-5-5` | router0 model sent for hero's default model |
 | `HERO_GOOGLE_MAPS_API_KEY` | — (required) | Static Maps + Street View Static |
 | `HERO_CLAUDE_BUDGET_USD` | `50` | cumulative hard stop (all runs, all time, from `llm_calls`) |
 | ~~`HERO_RUN_BUDGET_USD`~~ | removed | there is no per-run cost cap; only `HERO_CLAUDE_BUDGET_USD` (global hard stop, checked before every call) refuses a call. Per-run cost is reported, with a non-blocking report warning above 25 % of the global budget. A stale value in `.env` is ignored (`Settings` uses `extra="ignore"`). |
@@ -184,7 +185,7 @@ Environment variables (`.env.example` must list all; secrets never printed):
 │   │   └── example_scene.json     # the canonical example from spec/data.md (used by unit tests)
 │   ├── llm/
 │   │   ├── client.py              # LLMClient protocol: vision_json(images, prompt, schema, step) → (obj, usage)
-│   │   ├── anthropic_client.py    # adapter: workspace header, retries, tool-use structured output
+│   │   ├── openai_compat_client.py # router0 adapter: retries, tool-use structured output
 │   │   ├── pricing.py             # usage → USD from the price table
 │   │   ├── prices.json
 │   │   └── budget.py              # BudgetGuard: check_before_call(run_id, est) / record(call)

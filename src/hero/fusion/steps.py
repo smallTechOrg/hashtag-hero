@@ -613,8 +613,8 @@ def project_detections(state: FusionState, ctx: FusionContext) -> str:
     if not batches:
         if state.calls_attempted and not state.calls_succeeded:
             raise UpstreamError("Every perception call failed or was invalid, so there is nothing to merge. "
-                                "See the run warnings; nothing was published.", kind="anthropic")
-        raise UpstreamError("There is nothing to merge after the perception step.", kind="anthropic")
+                                "See the run warnings; nothing was published.", kind="llm")
+        raise UpstreamError("There is nothing to merge after the perception step.", kind="llm")
     n_det = sum(len(b.detections) for b in batches)
     if disagreements:
         state.warn(f"{disagreements} detection(s) had a ground-plane range that disagrees with the model's estimate.")

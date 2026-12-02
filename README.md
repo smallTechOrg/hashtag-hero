@@ -9,7 +9,7 @@ a traced footpath, entities with evidence, fidelity per stretch) that gets bette
 add images, and the game corridor follows it.
 
 Stack: Python 3.12 + FastAPI + SQLAlchemy/Alembic on SQLite, zero-build static frontend
-(three.js vendored), Anthropic Claude for the vision/review pipeline, Google Static Maps +
+(three.js vendored), Claude via router0 for the vision/review pipeline, Google Static Maps +
 Street View Static, Overpass (OSM). Everything runs with `uv run`.
 
 ## Setup
@@ -169,11 +169,9 @@ Copy `.env.example` to `.env`; every variable is documented inline there. Prefix
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `HERO_ANTHROPIC_API_KEY` | yes, unless the gateway is on | - | Anthropic key for the vision + review passes |
-| `HERO_ANTHROPIC_WORKSPACE_ID` | yes, unless the gateway is on | - | Workspace the key is scoped to (`anthropic-workspace-id` header) |
-| `HERO_LLM_BASE_URL` | no | - | OpenAI-compatible gateway (router0), e.g. `https://api.router0.smalltech.in/v1` |
-| `HERO_LLM_MODEL` | no | - | Gateway model used for hero's default model, e.g. `claude-sonnet-5-5` (must be in `prices.json`) |
-| `HERO_LLM_API_KEY` | no | - | Gateway key (router0 service token). The gateway is used only when all three `HERO_LLM_*` are set |
+| `HERO_LLM_API_KEY` | yes | - | hero's router0 key (Secret Manager `hero-router0-api-key` in production) |
+| `HERO_LLM_BASE_URL` | no | `https://api.router0.smalltech.in/v1` | router0, the OpenAI-compatible gateway every LLM call goes through |
+| `HERO_LLM_MODEL` | no | `claude-sonnet-5-5` | router0 model used for hero's default model (must be in `prices.json`) |
 | `HERO_GOOGLE_MAPS_API_KEY` | yes | - | Google Maps Platform key (Static Maps + Street View Static enabled) |
 | `HERO_ADMIN_PASSWORD` | yes | - | Admin area password (`X-Hero-Admin-Password` header) |
 | `HERO_CLAUDE_BUDGET_USD` | no | `50` | Hard stop for cumulative generation spend |
@@ -201,16 +199,15 @@ Copy `.env.example` to `.env`; every variable is documented inline there. Prefix
 
 `HERO_TEST_DATABASE_URL` is a base name: tests use `data/hero_test_<pid>.db`, so concurrent test runs never share a file.
 
-### LLM provider: Anthropic or router0
+### LLM provider: router0
 
-With `HERO_LLM_BASE_URL`, `HERO_LLM_MODEL` and `HERO_LLM_API_KEY` all set (non-blank), every vision and review call goes
-to the OpenAI-compatible gateway (`POST {base}/chat/completions`, `src/hero/llm/openai_compat_client.py`) instead of
-Anthropic; leave any of them empty and hero calls Anthropic directly as before. `GET /api/health` reports which
-(`"llm": "anthropic"` or `"openai_compatible"`), as does the admin status. Through the gateway, images are sent as
+Every vision and review call goes to router0, smallTech's OpenAI-compatible gateway (`POST {base}/chat/completions`,
+`src/hero/llm/openai_compat_client.py`); hero has no direct Anthropic path. `GET /api/health` reports it
+(`"llm": "router0"`), as does the admin status. Images are sent as
 `image_url` data-URL parts, structured output uses `auto_tool` (`tool_choice: "auto"`) or `json_text` (`auto` starts at
 `auto_tool`), and `usage.prompt_tokens` / `completion_tokens` are priced from `prices.json` into the same `llm_calls`
 ledger, so `HERO_CLAUDE_BUDGET_USD` keeps working. `HERO_LLM_MODEL` replaces the configured default model; a model picked
-per run in the admin dropdown is sent unchanged. `uv run python -m hero.tools.check_keys` checks whichever provider is on.
+per run in the admin dropdown is sent unchanged. `uv run python -m hero.tools.check_keys` makes one tiny router0 call.
 
 ## API
 
@@ -300,7 +297,7 @@ src/hero/            backend package (entry: hero.main:serve -> `hero-serve`)
   model/             Phase 2 street model (pure code): types, refline, projection, merge, fidelity, diff, compile (-> Scene v2), describe, legacy
   fusion/            Phase 2 pipeline: perception schemas/views, runner, steps, publish, report
   imagery/           google.py, osm.py, cache.py, annotate.py, preview.py, crops.py; Phase 2: roads, plan, acquire, rectify
-  llm/               client.py, anthropic_client.py (structured modes), pricing.py, prices.json, budget.py, defaults.py
+  llm/               client.py, openai_compat_client.py (router0, structured modes), pricing.py, prices.json, budget.py, defaults.py
   pipeline/          Phase-1 legacy pipeline (kept, not reachable from the API) + registry.py (single-flight worker)
   prompts/           detect_layout.md, detect_obstacles.md, review_scene.md (legacy); perceive_overhead.md, perceive_streetlevel.md, critique_model.md
   tools/             check_keys.py, vendor_three.py

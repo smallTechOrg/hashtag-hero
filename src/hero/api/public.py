@@ -200,7 +200,7 @@ def _require_ready_scene(record: SegmentRecord) -> Scene | SceneV2 | SceneV3:
 def health():
     with get_session() as session:
         session.execute(text("SELECT 1"))
-    # ``llm``: which provider generation uses (``anthropic`` or ``openai_compatible``); no URL, model or key.
+    # ``llm``: which provider generation uses (always ``router0``); no URL, model or key.
     return ok({"status": "ok", "version": __version__, "db": "ok", "llm": get_settings().llm_provider})
 
 

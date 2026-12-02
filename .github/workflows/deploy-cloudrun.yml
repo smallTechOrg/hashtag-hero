@@ -4,7 +4,7 @@
 # The service runs as hero-run. Its secrets are Secret Manager secrets that deploy/cloudrun.sh mounts (hero-admin-password,
 # hero-database-url, hero-google-maps-key, and the router0 key hero-router0-api-key as HERO_LLM_API_KEY); none are
 # GitHub secrets.
-# hero calls Claude through router0 (HERO_LLM_BASE_URL, HERO_LLM_MODEL below); it no longer has Anthropic keys.
+# hero calls Claude through router0 (HERO_LLM_BASE_URL, HERO_LLM_MODEL below); router0 is its only LLM provider.
 name: deploy-cloud-run
 on:
   push:
@@ -23,8 +23,7 @@ jobs:
     env:
       # Throwaway values: config requires them to be present; no test spends money (live tests are skipped).
       HERO_ADMIN_PASSWORD: ci-admin-password
-      HERO_ANTHROPIC_API_KEY: ci-dummy
-      HERO_ANTHROPIC_WORKSPACE_ID: ci-dummy
+      HERO_LLM_API_KEY: ci-dummy
       HERO_GOOGLE_MAPS_API_KEY: ci-dummy
     steps:
       - uses: actions/checkout@v4
@@ -57,11 +56,7 @@ jobs:
         run: ./deploy/cloudrun.sh
       - name: Health check
         run: |
-          # Expected provider: router0 when the key is mounted (names only are read, never values).
-          MOUNTED=$(gcloud run services describe hero --region us-central1 --format json | python3 -c 'import json, sys
-          env = json.load(sys.stdin)["spec"]["template"]["spec"]["containers"][0].get("env", [])
-          print(any(e["name"] == "HERO_LLM_API_KEY" and "valueFrom" in e for e in env))')
-          EXPECTED=$([ "$MOUNTED" = True ] && echo openai_compatible || echo anthropic)
+          EXPECTED=router0  # hero's only LLM provider
           URL=$(gcloud run services describe hero --region us-central1 --format 'value(status.url)')
           for i in 1 2 3 4 5 6; do
             if LLM=$(curl -fsS -m 60 "$URL/api/health" | python3 -c 'import json, sys; print(json.load(sys.stdin)["data"]["llm"])'); then

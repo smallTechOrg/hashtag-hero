@@ -24,7 +24,7 @@ def test_phase2_defaults_when_no_overrides(monkeypatch):
     _clear(monkeypatch, "SV_SPACING_M", "SV_HEADINGS", "SAT_CROP_ZOOM", "SAT_CROP_SPACING_M", "MAX_IMAGES_PER_RUN",
            "PERCEPTION_BATCH_IMAGES", "STRUCTURED_MODE", "UPLOAD_MAX_MB", "MAX_REVIEW_ITERATIONS",
            "VISION_MODEL", "REVIEW_MODEL")
-    s = Settings(_env_file=None, anthropic_api_key="k", anthropic_workspace_id="w", google_maps_api_key="g",
+    s = Settings(_env_file=None, llm_api_key="k", google_maps_api_key="g",
                  admin_password="p")
     assert s.sv_spacing_m == 10.0
     assert s.sv_headings_list == ["forward", "back", "left", "right"]
@@ -89,7 +89,7 @@ def test_env_example_lists_every_phase2_variable():
 
 def test_stale_run_budget_env_var_does_not_break_startup(monkeypatch):
     monkeypatch.setenv("HERO_RUN_BUDGET_USD", "1.00")
-    s = Settings(_env_file=None, anthropic_api_key="k", anthropic_workspace_id="w", google_maps_api_key="g",
+    s = Settings(_env_file=None, llm_api_key="k", google_maps_api_key="g",
                  admin_password="p")
     assert s.claude_budget_usd == 50.0 and not hasattr(s, "run_budget_usd")
 

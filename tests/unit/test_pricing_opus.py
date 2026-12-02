@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import json
 
-import httpx2 as httpx
+import httpx
 import pytest
 from pydantic import BaseModel
 
 from hero.config import PROJECT_ROOT, Settings
-from hero.llm.anthropic_client import AnthropicClient
+from hero.llm.openai_compat_client import OpenAICompatClient
 from hero.llm.budget import BudgetGuard
 from hero.llm.client import LLMImage
 from hero.llm.errors import BudgetExceeded, UnknownModelError
@@ -19,7 +19,7 @@ SHIPPED = PROJECT_ROOT / "src" / "hero" / "llm" / "prices.json"
 
 
 def _settings(**kw) -> Settings:
-    base = dict(anthropic_api_key="sk-test", anthropic_workspace_id="wrkspc_test", google_maps_api_key="g",
+    base = dict(llm_api_key="r0-sk-test", google_maps_api_key="g",
                 admin_password="p", claude_budget_usd=50.0)
     base.update(kw)
     return Settings(**base)
@@ -84,9 +84,11 @@ class _Rec:
     def __call__(self, request):
         self.requests.append(request)
         return httpx.Response(200, json={
-            "id": "m", "type": "message", "role": "assistant", "model": "x", "stop_reason": "tool_use",
-            "stop_sequence": None, "usage": {"input_tokens": 1000, "output_tokens": 100},
-            "content": [{"type": "tool_use", "id": "t", "name": "emit_result", "input": {"ok": True}}]})
+            "id": "m", "object": "chat.completion", "model": "x",
+            "usage": {"prompt_tokens": 1000, "completion_tokens": 100, "total_tokens": 1100},
+            "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+                "role": "assistant", "content": None, "tool_calls": [
+                    {"id": "t", "type": "function", "function": {"name": "emit_result", "arguments": '{"ok": true}'}}]}}]})
 
 
 class _MemGuard(BudgetGuard):
@@ -108,8 +110,8 @@ def _client(tmp_path, spent, budget=10.0):
     settings = _settings(claude_budget_usd=budget)
     transport = _Rec()
     guard = _MemGuard(settings, _table(tmp_path), spent)
-    client = AnthropicClient(settings, guard, _table(tmp_path),
-                             http_client=httpx.Client(transport=httpx.MockTransport(transport)))
+    client = OpenAICompatClient(settings, guard, _table(tmp_path),
+                                http_client=httpx.Client(transport=httpx.MockTransport(transport)))
     return client, guard, transport
 
 

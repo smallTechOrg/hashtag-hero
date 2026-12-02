@@ -1,21 +1,21 @@
-"""Structured-output modes, repair retry, workspace header, cost recording and budget guards.
+"""Structured-output modes, repair retry, auth header, cost recording and budget guards of hero's router0 client.
 
-No network: the real Anthropic SDK runs over an ``httpx.MockTransport``."""
+No network: an ``httpx.MockTransport`` plays the OpenAI-compatible gateway."""
 
 from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
 
-import httpx2 as httpx
+import httpx
 import pytest
 from pydantic import BaseModel, Field
 
 from hero.config import Settings
 from hero.db import repo
 from hero.db.repo import SegmentCreate
-from hero.llm import anthropic_client as ac
-from hero.llm.anthropic_client import AnthropicClient, parse_json_text
+from hero.llm import openai_compat_client as ac
+from hero.llm.openai_compat_client import OpenAICompatClient, parse_json_text
 from hero.llm.budget import BudgetGuard
 from hero.llm.client import LLMImage
 from hero.llm.errors import BudgetExceeded, SchemaValidationError, UpstreamError
@@ -33,26 +33,31 @@ class Report(BaseModel):
 
 
 def _settings(**kw) -> Settings:
-    base = dict(anthropic_api_key="sk-test", anthropic_workspace_id="wrkspc_test", google_maps_api_key="g",
+    base = dict(llm_api_key="r0-sk-test", llm_base_url="https://gateway.test/v1", google_maps_api_key="g",
                 admin_password="p", claude_budget_usd=50.0)
     base.update(kw)
-    return Settings(**base)
+    return Settings(_env_file=None, **base)
+
+
+def _usage(tokens):
+    return {"prompt_tokens": tokens[0], "completion_tokens": tokens[1], "total_tokens": sum(tokens)}
 
 
 def _tool_reply(payload, tokens=(1000, 100)):
-    return {"id": "msg_1", "type": "message", "role": "assistant", "model": MODEL, "stop_reason": "tool_use",
-            "stop_sequence": None, "usage": {"input_tokens": tokens[0], "output_tokens": tokens[1]},
-            "content": [{"type": "tool_use", "id": "toolu_1", "name": "emit_result", "input": payload}]}
+    return {"id": "chatcmpl-1", "object": "chat.completion", "model": MODEL, "usage": _usage(tokens),
+            "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+                "role": "assistant", "content": None,
+                "tool_calls": [{"id": "call_1", "type": "function",
+                                "function": {"name": "emit_result", "arguments": json.dumps(payload)}}]}}]}
 
 
 def _text_reply(text, tokens=(1000, 100)):
-    return {"id": "msg_2", "type": "message", "role": "assistant", "model": MODEL, "stop_reason": "end_turn",
-            "stop_sequence": None, "usage": {"input_tokens": tokens[0], "output_tokens": tokens[1]},
-            "content": [{"type": "text", "text": text}]}
+    return {"id": "chatcmpl-2", "object": "chat.completion", "model": MODEL, "usage": _usage(tokens),
+            "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": text}}]}
 
 
 def _error(status, message):
-    return {"type": "error", "error": {"type": "invalid_request_error", "message": message}}, status
+    return {"error": {"type": "invalid_request_error", "message": message}}, status
 
 
 class Transport:
@@ -94,7 +99,8 @@ def run_id(test_db):
 def _make(transport, settings=None, guard=None):
     settings = settings or _settings()
     http = httpx.Client(transport=httpx.MockTransport(transport))
-    return AnthropicClient(settings, guard or BudgetGuard(settings), load_price_table(settings), http_client=http)
+    return OpenAICompatClient(settings, guard or BudgetGuard(settings), load_price_table(settings), http_client=http,
+                              sleep=lambda _s: None)
 
 
 def _call(client, run_id, model=MODEL, mode=None, images=()):
@@ -114,8 +120,8 @@ def test_forced_tool_sends_tool_choice_and_returns_validated_object(run_id):
 
     assert obj == Report(**GOOD) and usage.calls == 1
     body = t.body(0)
-    assert body["tool_choice"] == {"type": "tool", "name": "emit_result"}
-    assert body["tools"][0]["input_schema"]["required"] == ["colour", "count"]
+    assert body["tool_choice"] == {"type": "function", "function": {"name": "emit_result"}}
+    assert body["tools"][0]["function"]["parameters"]["required"] == ["colour", "count"]
 
 
 def test_auto_tool_uses_tool_choice_auto_and_system_instruction(run_id):
@@ -123,8 +129,9 @@ def test_auto_tool_uses_tool_choice_auto_and_system_instruction(run_id):
     _call(_make(t), run_id, mode="auto_tool")
 
     body = t.body(0)
-    assert body["tool_choice"] == {"type": "auto"}
-    assert "emit_result" in body["system"] and "exactly once" in body["system"]
+    assert body["tool_choice"] == "auto"
+    system = body["messages"][0]
+    assert system["role"] == "system" and "emit_result" in system["content"] and "exactly once" in system["content"]
 
 
 def test_json_text_sends_no_tools_and_parses_fenced_reply(run_id):
@@ -134,7 +141,7 @@ def test_json_text_sends_no_tools_and_parses_fenced_reply(run_id):
     assert obj == Report(colour="red", count=1)
     body = t.body(0)
     assert "tools" not in body and "tool_choice" not in body
-    assert '"colour"' in body["system"]
+    assert body["messages"][0]["role"] == "system" and '"colour"' in body["messages"][0]["content"]
 
 
 def test_default_mode_comes_from_settings(run_id):
@@ -153,21 +160,19 @@ def test_unknown_mode_is_rejected_before_any_request(run_id):
 
 # ---------------------------------------------------------------- auto fallbacks
 
-def test_auto_falls_back_to_auto_tool_on_tool_choice_400_and_remembers_the_slug(run_id):
-    t = Transport(_error(400, "tool_choice: forced tool use is not supported for this model"), _tool_reply(GOOD),
-                  _tool_reply(GOOD))
-    client = _make(t)
+def test_auto_starts_in_auto_tool_and_never_forces_the_tool(run_id):
+    t = Transport(_tool_reply(GOOD))
+    obj, usage = _call(_make(t), run_id, model=NEW_MODEL, mode="auto")
 
-    obj, usage = _call(client, run_id, model=NEW_MODEL, mode="auto")
-    _call(client, run_id, model=NEW_MODEL, mode="auto")
+    assert obj == Report(**GOOD) and usage.calls == 1
+    assert t.body(0)["tool_choice"] == "auto"
 
-    assert obj == Report(**GOOD)
-    assert [t.body(i)["tool_choice"]["type"] for i in range(3)] == ["tool", "auto", "auto"]
-    assert ac.forced_tool_rejected(NEW_MODEL) and not ac.forced_tool_rejected(MODEL)
+
+def test_forced_tool_rejection_is_remembered_per_slug():
+    ac.mark_forced_tool_rejected(NEW_MODEL)
+    client = _make(Transport())
     assert client.supported_modes(NEW_MODEL) == ["auto_tool", "json_text"]
     assert client.supported_modes(MODEL) == ["forced_tool", "auto_tool", "json_text"]
-    calls = repo.list_llm_calls(run_id)
-    assert [c.ok for c in calls] == [False, True, True] and calls[0].cost_usd == 0.0
 
 
 def test_auto_without_tool_use_block_repairs_once_in_json_text(run_id):
@@ -205,8 +210,9 @@ def test_tool_mode_schema_failure_gets_one_reask_quoting_the_error(run_id, mode)
 
     assert obj == Report(**GOOD) and usage.calls == 2
     turns = t.body(1)["messages"]
-    assert turns[-2]["content"][0]["type"] == "tool_use" and turns[-2]["content"][0]["id"] == "toolu_1"
-    assert "count" in turns[-1]["content"][1]["text"]
+    assert turns[-3]["tool_calls"][0]["id"] == "call_1" and turns[-2] == {
+        "role": "tool", "tool_call_id": "call_1", "content": "rejected: schema invalid"}
+    assert "count" in turns[-1]["content"]
     calls = repo.list_llm_calls(run_id)
     assert [c.ok for c in calls] == [False, True] and "schema" in (calls[0].error or "")
 
@@ -255,12 +261,13 @@ def test_parse_json_text_rejects_non_json(text):
 
 # ---------------------------------------------------------------- header, cost, budget
 
-def test_workspace_header_is_on_every_request_including_repairs(run_id):
+def test_router0_key_is_on_every_request_including_repairs(run_id):
     t = Transport(_tool_reply({"colour": "x"}), _tool_reply(GOOD))
     _call(_make(t), run_id, mode="forced_tool")
 
     assert len(t.requests) == 2
-    assert {r.headers["anthropic-workspace-id"] for r in t.requests} == {"wrkspc_test"}
+    assert {r.headers["authorization"] for r in t.requests} == {"Bearer r0-sk-test"}
+    assert {str(r.url) for r in t.requests} == {"https://gateway.test/v1/chat/completions"}
 
 
 def test_usage_and_recorded_rows_are_priced_from_the_table(run_id):
@@ -276,7 +283,7 @@ def test_usage_and_recorded_rows_are_priced_from_the_table(run_id):
     assert repo.run_spend_usd(run_id) == pytest.approx(usage.cost_usd, abs=1e-6)
 
 
-def test_sdk_retries_transient_500_then_succeeds(run_id):
+def test_transient_500_is_retried_then_succeeds(run_id):
     t = Transport(_error(500, "overloaded"), _tool_reply(GOOD))
     obj, usage = _call(_make(t), run_id, mode="forced_tool")
 
@@ -288,7 +295,7 @@ def test_auth_error_is_actionable_and_recorded_at_zero_cost(run_id):
     with pytest.raises(UpstreamError) as exc:
         _call(_make(t), run_id, mode="forced_tool")
 
-    assert "HERO_ANTHROPIC_API_KEY" in exc.value.message and len(t.requests) == 1
+    assert "HERO_LLM_API_KEY" in exc.value.message and len(t.requests) == 1
     calls = repo.list_llm_calls(run_id)
     assert len(calls) == 1 and calls[0].cost_usd == 0.0 and not calls[0].ok
 

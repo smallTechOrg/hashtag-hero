@@ -15,7 +15,6 @@ from hero.config import ConfigError, Settings
 from hero.db import repo
 from hero.db.repo import SegmentCreate
 from hero.llm import factory
-from hero.llm.anthropic_client import AnthropicClient
 from hero.llm.budget import BudgetGuard
 from hero.llm.client import LLMImage
 from hero.llm.errors import BudgetExceeded, SchemaValidationError, UpstreamError
@@ -34,7 +33,7 @@ class Report(BaseModel):
 
 
 def _settings(**kw) -> Settings:
-    base = dict(anthropic_api_key="sk-test", anthropic_workspace_id="wrkspc_test", google_maps_api_key="g",
+    base = dict(google_maps_api_key="g",
                 admin_password="p", claude_budget_usd=50.0, llm_base_url=BASE, llm_model="claude-sonnet-5-5",
                 llm_api_key=KEY, vision_model="claude-sonnet-5-5", review_model="claude-sonnet-5-5")
     base.update(kw)
@@ -248,25 +247,29 @@ def test_auth_error_is_actionable_never_retried_and_never_echoes_the_key(run_id)
 # ---------------------------------------------------------------- settings and provider choice
 
 
-def test_gateway_is_on_only_when_url_model_and_key_are_all_set():
-    assert _settings().llm_gateway_enabled and _settings().llm_provider == "openai_compatible"
-    for blank in ("llm_base_url", "llm_model", "llm_api_key"):
-        s = _settings(**{blank: "  "})
-        assert not s.llm_gateway_enabled and s.llm_provider == "anthropic"
+def test_router0_is_the_only_provider_and_its_defaults():
+    s = Settings(_env_file=None, google_maps_api_key="g", admin_password="p", llm_api_key=KEY)
+    assert s.llm_provider == "router0"
+    assert s.llm_base_url == "https://api.router0.smalltech.in/v1" and s.llm_model == "claude-sonnet-5-5"
 
 
-def test_factory_picks_the_gateway_or_anthropic():
-    for settings, cls in ((_settings(), OpenAICompatClient), (_settings(llm_api_key=""), AnthropicClient)):
-        guard = BudgetGuard(settings, total_spent_fn=lambda: 0.0, run_spent_fn=lambda _r: 0.0)
-        client = factory.make_llm_client(settings, guard, load_price_table(settings))
-        assert type(client) is cls
+def test_factory_builds_the_router0_client():
+    settings = _settings()
+    guard = BudgetGuard(settings, total_spent_fn=lambda: 0.0, run_spent_fn=lambda _r: 0.0)
+    assert type(factory.make_llm_client(settings, guard, load_price_table(settings))) is OpenAICompatClient
 
 
-def test_anthropic_secrets_are_optional_only_while_the_gateway_is_on():
-    s = _settings(anthropic_api_key="", anthropic_workspace_id="")
-    assert s.llm_gateway_enabled
-    with pytest.raises(ConfigError, match="HERO_ANTHROPIC_API_KEY"):
-        _settings(anthropic_api_key="", anthropic_workspace_id="", llm_api_key="")
+@pytest.mark.parametrize("blank,var", [("llm_api_key", "HERO_LLM_API_KEY"), ("llm_base_url", "HERO_LLM_BASE_URL"),
+                                       ("llm_model", "HERO_LLM_MODEL")])
+def test_router0_settings_are_required(blank, var):
+    with pytest.raises(ConfigError, match=var):
+        _settings(**{blank: "  "})
+
+
+def test_old_anthropic_variables_are_ignored(monkeypatch):
+    monkeypatch.setenv("HERO_ANTHROPIC_API_KEY", "sk-ant-old")
+    s = _settings()
+    assert not hasattr(s, "anthropic_api_key") and s.llm_provider == "router0"
 
 
 def test_the_gateway_key_is_taken_verbatim():
@@ -276,4 +279,4 @@ def test_the_gateway_key_is_taken_verbatim():
 
 def test_health_reports_which_provider_is_in_use(client):
     data = client.get("/api/health").json()["data"]
-    assert data["llm"] in ("anthropic", "openai_compatible")
+    assert data["llm"] == "router0"
