@@ -22,10 +22,34 @@ gcloud sql users create hero --instance=hero --password='CHOOSE-A-PASSWORD'
 `.github/workflows/deploy-cloudrun.yml` builds the image, pushes it to Artifact Registry and deploys to Cloud Run
 (project `ai-agent-boilerplate0`, `us-central1`) on every push to `main` or the v0.1 feature branch, or by hand from
 the Actions tab. Auth is keyless (Workload Identity Federation, provider `hero-github`, service account
-`github-actions-deployer`). The app's secrets live only in GitHub repository secrets and are passed to the service as
-environment variables: `HERO_ANTHROPIC_API_KEY`, `HERO_ANTHROPIC_WORKSPACE_ID`, `HERO_GOOGLE_MAPS_API_KEY`,
-`HERO_ADMIN_PASSWORD`, `HERO_DATABASE_URL`. To deploy from a shell instead, export those and run
+`github-actions-deployer`). The service runs as its own account `hero-run` (Terraform in smallTechOrg/infra,
+`product_hero.tf`: log and metric writing, object read/write on the data bucket, read access to `hero-router0-api-key`).
+The app's secrets live in GitHub repository secrets and are passed to the service as plain environment variables:
+`HERO_GOOGLE_MAPS_API_KEY`, `HERO_ADMIN_PASSWORD`, `HERO_DATABASE_URL` and, while hero calls Anthropic directly,
+`HERO_ANTHROPIC_API_KEY`, `HERO_ANTHROPIC_WORKSPACE_ID`. To deploy from a shell instead, export those and run
 `PROJECT=... REGION=us-central1 BUCKET=... ./deploy/cloudrun.sh`.
+
+## LLM provider: switching to router0
+
+`deploy/cloudrun.sh` looks at the newest version of the Secret Manager secret `hero-router0-api-key`. If it is enabled,
+the deploy mounts it as `HERO_LLM_API_KEY` and sets `HERO_LLM_BASE_URL` / `HERO_LLM_MODEL` (from the workflow), and hero
+calls router0. If the secret has no version (as created), nothing is mounted and hero calls Anthropic as before.
+The workflow's health check prints the provider (`llm=anthropic` or `llm=openai_compatible`) and fails on a mismatch.
+
+1. Get a router0 service token for hero (router0 dashboard, Tokens page, or Zer0's `create_service_token`); limiting it
+   to `claude-sonnet-5-5` and `claude-opus-5-5` is enough.
+2. Add it as a version without it touching the screen or shell history, for example from a `chmod 600` file you
+   delete afterwards: `gcloud secrets versions add hero-router0-api-key --project ai-agent-boilerplate0 --data-file=FILE`
+   (needs Secret Manager admin on the project).
+3. Run the deploy workflow on the deploy branch: `gh workflow run deploy-cloudrun.yml --ref feature/hero-20261029-1915-v0.1`
+   (or Actions, deploy-cloud-run, Run workflow). The log says `LLM provider: router0` and `healthy, llm=openai_compatible`.
+4. Generate something small from the admin and check the run's cost and router0's usage page.
+5. Once router0 is proven: delete the GitHub secrets `HERO_ANTHROPIC_API_KEY` and `HERO_ANTHROPIC_WORKSPACE_ID`
+   (`gh secret delete NAME -R smallTechOrg/her0`) and run the workflow again; the deploy then no longer writes them, so
+   they leave the service. Revoke that Anthropic key in the Anthropic console.
+
+Back to Anthropic: disable the newest version (`gcloud secrets versions disable N --secret hero-router0-api-key`) and
+run the workflow. That needs the two Anthropic secrets, so keep them until step 5.
 
 The service runs single instance that scales to zero (`--min-instances 0 --max-instances 1`) on request-based billing (`--cpu-throttling`, no startup CPU boost via `--no-cpu-boost`), so CPU is only allocated while a request is being served; the fusion
 runs are in-process background tasks, so keep an admin request open for their duration (or move them to a job); the request timeout is one hour for the long

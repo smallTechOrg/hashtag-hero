@@ -17,6 +17,7 @@ from sqlalchemy import text
 
 from hero import __version__
 from hero.api.envelope import ApiError, ok
+from hero.config import get_settings
 from hero.db import model_repo, repo
 from hero.db.repo import CLIENT_MAX_CHARS, GameRunCreate, InvalidInputError, NotFoundError, SegmentRecord
 from hero.db.session import get_session
@@ -199,7 +200,8 @@ def _require_ready_scene(record: SegmentRecord) -> Scene | SceneV2 | SceneV3:
 def health():
     with get_session() as session:
         session.execute(text("SELECT 1"))
-    return ok({"status": "ok", "version": __version__, "db": "ok"})
+    # ``llm``: which provider generation uses (``anthropic`` or ``openai_compatible``); no URL, model or key.
+    return ok({"status": "ok", "version": __version__, "db": "ok", "llm": get_settings().llm_provider})
 
 
 @router.get("/segments")

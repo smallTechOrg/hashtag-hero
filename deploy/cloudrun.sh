@@ -4,13 +4,34 @@
 #   PROJECT=my-gcp-project REGION=us-central1 BUCKET=my-hero-data \
 #   HERO_ANTHROPIC_API_KEY=... HERO_ANTHROPIC_WORKSPACE_ID=... HERO_GOOGLE_MAPS_API_KEY=... \
 #   HERO_ADMIN_PASSWORD=... HERO_DATABASE_URL=... ./deploy/cloudrun.sh
-# The app's secrets come from the environment (GitHub repository secrets in CI) and are passed to the service as
-# environment variables; nothing is read from Secret Manager.
+# The service runs as its own account (RUNTIME_SA, default hero-run@PROJECT). Most secrets come from the environment
+# (GitHub repository secrets in CI) and are passed to the service as plain environment variables.
+# LLM provider: if the Secret Manager secret LLM_SECRET (default hero-router0-api-key) has an enabled newest version, it
+# is mounted as HERO_LLM_API_KEY and, with HERO_LLM_BASE_URL and HERO_LLM_MODEL, hero calls router0 instead of
+# Anthropic; the Anthropic variables are then optional. With no such version nothing is mounted and hero calls
+# Anthropic directly (HERO_ANTHROPIC_* required). Adding a version takes effect on the next deploy.
 # The database URL looks like  postgresql+psycopg://hero:PASSWORD@PRIVATE_IP:5432/hero
 set -euo pipefail
 : "${PROJECT:?set PROJECT}" "${REGION:=us-central1}" "${BUCKET:?set BUCKET (GCS bucket for /data)}"
-: "${HERO_ANTHROPIC_API_KEY:?}" "${HERO_ANTHROPIC_WORKSPACE_ID:?}" "${HERO_GOOGLE_MAPS_API_KEY:?}" "${HERO_ADMIN_PASSWORD:?}" "${HERO_DATABASE_URL:?}"
+: "${HERO_GOOGLE_MAPS_API_KEY:?}" "${HERO_ADMIN_PASSWORD:?}" "${HERO_DATABASE_URL:?}"
 SERVICE="${SERVICE:-hero}"
+RUNTIME_SA="${RUNTIME_SA:-hero-run@${PROJECT}.iam.gserviceaccount.com}"
+LLM_SECRET="${LLM_SECRET:-hero-router0-api-key}"
+export HERO_LLM_BASE_URL="${HERO_LLM_BASE_URL:-https://api.router0.smalltech.in/v1}"
+export HERO_LLM_MODEL="${HERO_LLM_MODEL:-claude-sonnet-5-5}"
+
+# Newest version's state (empty when the secret has no versions). A permission or API error stops the deploy.
+LLM_KEY_STATE="$(gcloud --project "$PROJECT" secrets versions list "$LLM_SECRET" --sort-by=~createTime --limit=1 \
+  --format='value(state)')"
+if [ "$LLM_KEY_STATE" = "ENABLED" ]; then
+  echo "LLM provider: router0 (${LLM_SECRET}:latest mounted as HERO_LLM_API_KEY)"
+  SECRET_ARGS=(--set-secrets "HERO_LLM_API_KEY=${LLM_SECRET}:latest")
+else
+  echo "LLM provider: Anthropic (${LLM_SECRET} has no enabled newest version)"
+  : "${HERO_ANTHROPIC_API_KEY:?required while ${LLM_SECRET} has no version}" \
+    "${HERO_ANTHROPIC_WORKSPACE_ID:?required while ${LLM_SECRET} has no version}"
+  SECRET_ARGS=(--clear-secrets)
+fi
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT}/hero/hero:$(git rev-parse --short HEAD)"
 
 gcloud --project "$PROJECT" artifacts repositories describe hero --location "$REGION" >/dev/null 2>&1 \
@@ -23,25 +44,25 @@ docker push "$IMAGE"
 ENV_FILE="$(mktemp)"; trap 'rm -f "$ENV_FILE"' EXIT
 python3 - "$ENV_FILE" <<'PY'
 import json, os, sys
-keys = ["HERO_ANTHROPIC_API_KEY", "HERO_ANTHROPIC_WORKSPACE_ID", "HERO_GOOGLE_MAPS_API_KEY", "HERO_ADMIN_PASSWORD", "HERO_DATABASE_URL"]
+keys = ["HERO_GOOGLE_MAPS_API_KEY", "HERO_ADMIN_PASSWORD", "HERO_DATABASE_URL", "HERO_LLM_BASE_URL", "HERO_LLM_MODEL"]
 env = {k: os.environ[k] for k in keys}
+# Optional once router0 is in use: written only when set.
+env.update({k: os.environ[k] for k in ["HERO_ANTHROPIC_API_KEY", "HERO_ANTHROPIC_WORKSPACE_ID"] if os.environ.get(k)})
 env.update(HERO_DATA_DIR="/data", HERO_CLAUDE_BUDGET_USD=os.environ.get("HERO_CLAUDE_BUDGET_USD", "50"), HERO_LOG_LEVEL="INFO")
 open(sys.argv[1], "w").write("\n".join(f"{k}: {json.dumps(v)}" for k, v in env.items()) + "\n")
 PY
 
-# gcloud refuses to replace a secret-typed variable with a plain one, so first drop any old Secret Manager references
-# (no traffic moves; the revision this creates may not start without its variables, which is fine: the deploy below
-# creates the real one and takes the traffic).
-gcloud --project "$PROJECT" run services update "$SERVICE" --region "$REGION" --no-traffic --clear-secrets --quiet || true
-
+# One revision: plain variables from the file (replacing all earlier plain ones) plus exactly the secret references
+# chosen above (--set-secrets replaces earlier references; --clear-secrets removes them).
 gcloud --project "$PROJECT" run deploy "$SERVICE" --region "$REGION" --image "$IMAGE" \
+  --service-account "$RUNTIME_SA" \
   --allow-unauthenticated --execution-environment gen2 --cpu 2 --memory 4Gi --timeout 3600 \
   --min-instances 0 --max-instances 1 --cpu-throttling --no-cpu-boost --concurrency 40 \
   --network default --subnet default --vpc-egress private-ranges-only \
   --add-volume "name=data,type=cloud-storage,bucket=${BUCKET}" --add-volume-mount "volume=data,mount-path=/data" \
-  --env-vars-file "$ENV_FILE"
+  --env-vars-file "$ENV_FILE" "${SECRET_ARGS[@]}"
 
-# The --no-traffic step above pins traffic to the old revision; send it to the latest one.
+# Older deploys pinned traffic to a named revision; make sure the latest one serves.
 gcloud --project "$PROJECT" run services update-traffic "$SERVICE" --region "$REGION" --to-latest
 
 gcloud --project "$PROJECT" run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)'

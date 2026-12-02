@@ -138,7 +138,7 @@ class AnthropicClient:
         if requested not in STRUCTURED_MODES:
             raise ValueError(f"structured_mode must be one of {', '.join(STRUCTURED_MODES)} (got {requested!r})")
         auto = requested == "auto"
-        mode = (("auto_tool" if forced_tool_rejected(model) else "forced_tool") if auto else requested)
+        mode = self._auto_start_mode(model) if auto else requested
 
         json_schema = _tool_schema(schema)
         tool = {"name": TOOL_NAME, "description": f"Return the {schema.__name__} for this task.",
@@ -206,6 +206,11 @@ class AnthropicClient:
         )
 
     # ------------------------------------------------------------ internals
+
+    @staticmethod
+    def _auto_start_mode(model: str) -> str:
+        """First concrete mode tried in ``auto``."""
+        return "auto_tool" if forced_tool_rejected(model) else "forced_tool"
 
     @staticmethod
     def _system_for(mode: str, system: str | None, schema_text: str) -> str | None:

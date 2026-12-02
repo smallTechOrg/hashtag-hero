@@ -218,6 +218,7 @@ def status():
         "runs": stats.model_dump(),
         "google": {"requests": google.requests, "cache_hits": google.cache_hits, "est_cost_usd": google.est_cost_usd},
         "models": {"vision": settings.vision_model, "review": settings.review_model},
+        "llm_provider": settings.llm_provider,
         "streetview_available_last": last_sv,
         "active_run_id": active.id if active else None,
         "seed_segment": SEED_SEGMENT,

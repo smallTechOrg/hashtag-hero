@@ -30,6 +30,10 @@ REQUIRED_SECRETS = (
     "google_maps_api_key",
     "admin_password",
 )
+# Needed only while the LLM gateway is off (hero then calls Anthropic directly).
+ANTHROPIC_SECRETS = ("anthropic_api_key", "anthropic_workspace_id")
+# Taken verbatim (no inline-comment stripping): a key may legitimately contain ``#``.
+SECRET_FIELDS = REQUIRED_SECRETS + ("llm_api_key",)
 
 
 _INLINE_COMMENT = re.compile(r"\s#.*$")
@@ -61,6 +65,12 @@ class Settings(BaseSettings):
     anthropic_workspace_id: SecretStr = SecretStr("")
     google_maps_api_key: SecretStr = SecretStr("")
     admin_password: SecretStr = SecretStr("")
+
+    # OpenAI-compatible LLM gateway (router0). Used instead of Anthropic only when all three are non-empty; an empty
+    # or missing value means "not set" and hero calls Anthropic directly.
+    llm_base_url: str = ""  # e.g. https://api.router0.smalltech.in/v1 (POST {base}/chat/completions)
+    llm_model: str = ""  # gateway model for hero's default model, e.g. claude-sonnet-5-5
+    llm_api_key: SecretStr = SecretStr("")
 
     claude_budget_usd: float = 50.0
 
@@ -105,7 +115,7 @@ class Settings(BaseSettings):
     @field_validator("*", mode="before")
     @classmethod
     def _strip_comments(cls, value: Any, info: ValidationInfo) -> Any:
-        if info.field_name in REQUIRED_SECRETS:
+        if info.field_name in SECRET_FIELDS:
             return value
         return strip_inline_comment(value)
 
@@ -137,9 +147,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _require_secrets(self) -> "Settings":
+        required = [n for n in REQUIRED_SECRETS if not (self.llm_gateway_enabled and n in ANTHROPIC_SECRETS)]
         missing = [
             f"HERO_{name.upper()}"
-            for name in REQUIRED_SECRETS
+            for name in required
             if not getattr(self, name).get_secret_value().strip()
         ]
         if missing:
@@ -149,6 +160,16 @@ class Settings(BaseSettings):
                 + f". Fill them in {ENV_FILE} (see .env.example)."
             )
         return self
+
+    @property
+    def llm_gateway_enabled(self) -> bool:
+        """True when base URL, model and key of the OpenAI-compatible gateway are all set (non-blank)."""
+        return bool(self.llm_base_url.strip() and self.llm_model.strip() and self.llm_api_key.get_secret_value().strip())
+
+    @property
+    def llm_provider(self) -> str:
+        """``openai_compatible`` (the gateway) or ``anthropic`` (direct)."""
+        return "openai_compatible" if self.llm_gateway_enabled else "anthropic"
 
     @property
     def sv_headings_list(self) -> list[str]:

@@ -1,4 +1,4 @@
-"""Scaffold-gate key validation. Prints presence booleans, model + ok, bytes, status.
+"""Scaffold-gate key validation (the LLM gateway instead of Anthropic when HERO_LLM_* are set). Prints presence booleans, model + ok, bytes, status.
 Never prints key values. Exit 1 on an Anthropic or Static Maps failure; a non-OK Street
 View metadata status is only a warning (the pipeline degrades to satellite-only).
 
@@ -46,6 +46,26 @@ def check_anthropic(settings) -> bool:
         return False
 
 
+def check_gateway(settings) -> bool:
+    """One tiny chat call through the OpenAI-compatible gateway (HERO_LLM_*). Never prints the key."""
+    url = settings.llm_base_url.strip().rstrip("/") + "/chat/completions"
+    model = settings.llm_model.strip()
+    try:
+        resp = httpx.post(url, timeout=60.0, headers={
+            "Authorization": f"Bearer {settings.llm_api_key.get_secret_value().strip()}"}, json={
+            "model": model, "max_tokens": 5, "messages": [{"role": "user", "content": "Reply with the single word: ok"}]})
+    except httpx.HTTPError as exc:
+        print(f"llm_gateway: model={model} ok=False error={type(exc).__name__}")
+        return False
+    ok = resp.status_code == 200
+    usage = (resp.json().get("usage") or {}) if ok else {}
+    print(f"llm_gateway: model={model} ok={ok} status={resp.status_code} "
+          f"usage_in={usage.get('prompt_tokens')} usage_out={usage.get('completion_tokens')}")
+    if resp.status_code in (401, 403):
+        print("  hint: check HERO_LLM_API_KEY")
+    return ok
+
+
 def check_static_maps(settings) -> bool:
     lat, lon = SEED_START
     params = {
@@ -88,8 +108,9 @@ def main() -> int:
     print(f"keys present: anthropic={bool(settings.anthropic_api_key.get_secret_value())} "
           f"workspace_id={bool(settings.anthropic_workspace_id.get_secret_value())} "
           f"google={bool(settings.google_maps_api_key.get_secret_value())} "
-          f"admin_password={bool(settings.admin_password.get_secret_value())}")
-    a = check_anthropic(settings)
+          f"admin_password={bool(settings.admin_password.get_secret_value())} "
+          f"llm_gateway={settings.llm_gateway_enabled}")
+    a = check_gateway(settings) if settings.llm_gateway_enabled else check_anthropic(settings)
     g = check_static_maps(settings)
     check_streetview_metadata(settings)
     print(f"result: {'PASS' if a and g else 'FAIL'}")
