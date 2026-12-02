@@ -59,12 +59,6 @@ def no_network(monkeypatch):
     monkeypatch.setattr(httpx.Client, "__init__", boom)
     monkeypatch.setattr(httpx.AsyncClient, "__init__", boom)
     monkeypatch.setattr(socket.socket, "connect", boom)
-    try:
-        import anthropic
-
-        monkeypatch.setattr(anthropic.Anthropic, "__init__", boom)
-    except ImportError:  # pragma: no cover
-        pass
 
 
 # ------------------------------------------------------------------ happy path

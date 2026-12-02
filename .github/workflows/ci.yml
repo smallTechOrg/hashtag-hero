@@ -19,8 +19,7 @@ jobs:
     env:
       # Throwaway values: config requires them to be present; no test spends money (live tests are skipped).
       HERO_ADMIN_PASSWORD: ci-admin-password
-      HERO_ANTHROPIC_API_KEY: ci-dummy
-      HERO_ANTHROPIC_WORKSPACE_ID: ci-dummy
+      HERO_LLM_API_KEY: ci-dummy
       HERO_GOOGLE_MAPS_API_KEY: ci-dummy
     steps:
       - uses: actions/checkout@v4

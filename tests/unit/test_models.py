@@ -18,7 +18,7 @@ PRICES = {
 
 
 def _settings(**kw) -> Settings:
-    return Settings(anthropic_api_key="sk-test", anthropic_workspace_id="w", google_maps_api_key="g",
+    return Settings(llm_api_key="r0-test", google_maps_api_key="g",
                     admin_password="p", **kw)
 
 

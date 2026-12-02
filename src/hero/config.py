@@ -25,15 +25,13 @@ STRUCTURED_MODES = ("auto", "forced_tool", "auto_tool", "json_text")
 HEADING_NAMES = ("forward", "back", "left", "right", "forward_left", "forward_right", "back_left", "back_right")
 
 REQUIRED_SECRETS = (
-    "anthropic_api_key",
-    "anthropic_workspace_id",
+    "llm_api_key",
     "google_maps_api_key",
     "admin_password",
 )
-# Needed only while the LLM gateway is off (hero then calls Anthropic directly).
-ANTHROPIC_SECRETS = ("anthropic_api_key", "anthropic_workspace_id")
 # Taken verbatim (no inline-comment stripping): a key may legitimately contain ``#``.
-SECRET_FIELDS = REQUIRED_SECRETS + ("llm_api_key",)
+SECRET_FIELDS = REQUIRED_SECRETS
+ROUTER0_BASE_URL = "https://api.router0.smalltech.in/v1"
 
 
 _INLINE_COMMENT = re.compile(r"\s#.*$")
@@ -61,16 +59,13 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    anthropic_api_key: SecretStr = SecretStr("")
-    anthropic_workspace_id: SecretStr = SecretStr("")
     google_maps_api_key: SecretStr = SecretStr("")
     admin_password: SecretStr = SecretStr("")
 
-    # OpenAI-compatible LLM gateway (router0). Used instead of Anthropic only when all three are non-empty; an empty
-    # or missing value means "not set" and hero calls Anthropic directly.
-    llm_base_url: str = ""  # e.g. https://api.router0.smalltech.in/v1 (POST {base}/chat/completions)
-    llm_model: str = ""  # gateway model for hero's default model, e.g. claude-sonnet-5-5
-    llm_api_key: SecretStr = SecretStr("")
+    # Every LLM call goes through router0, our OpenAI-compatible gateway (POST {base}/chat/completions).
+    llm_base_url: str = ROUTER0_BASE_URL
+    llm_model: str = DEFAULT_VISION_MODEL  # gateway model sent for hero's default model
+    llm_api_key: SecretStr = SecretStr("")  # hero's own router0 key (Secret Manager: hero-router0-api-key)
 
     claude_budget_usd: float = 50.0
 
@@ -147,12 +142,12 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _require_secrets(self) -> "Settings":
-        required = [n for n in REQUIRED_SECRETS if not (self.llm_gateway_enabled and n in ANTHROPIC_SECRETS)]
         missing = [
             f"HERO_{name.upper()}"
-            for name in required
+            for name in REQUIRED_SECRETS
             if not getattr(self, name).get_secret_value().strip()
         ]
+        missing += [f"HERO_{name.upper()}" for name in ("llm_base_url", "llm_model") if not getattr(self, name).strip()]
         if missing:
             raise ConfigError(
                 "Missing required setting(s): "
@@ -162,14 +157,9 @@ class Settings(BaseSettings):
         return self
 
     @property
-    def llm_gateway_enabled(self) -> bool:
-        """True when base URL, model and key of the OpenAI-compatible gateway are all set (non-blank)."""
-        return bool(self.llm_base_url.strip() and self.llm_model.strip() and self.llm_api_key.get_secret_value().strip())
-
-    @property
     def llm_provider(self) -> str:
-        """``openai_compatible`` (the gateway) or ``anthropic`` (direct)."""
-        return "openai_compatible" if self.llm_gateway_enabled else "anthropic"
+        """The LLM provider in use: always ``router0``."""
+        return "router0"
 
     @property
     def sv_headings_list(self) -> list[str]:

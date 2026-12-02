@@ -222,7 +222,7 @@ def detect_obstacles(state: PipelineState, ctx: PipelineContext) -> str:
         state.obstacles = None
         state.obstacles_failed = True
         state.warn("Obstacle pass returned an invalid graph twice; objects come from the satellite pass only.")
-        raise UpstreamError(f"obstacle pass invalid twice: {exc.message[:200]}", kind="anthropic") from exc
+        raise UpstreamError(f"obstacle pass invalid twice: {exc.message[:200]}", kind="llm") from exc
     except UpstreamError:
         state.obstacles = None
         state.obstacles_failed = True

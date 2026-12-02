@@ -1,6 +1,6 @@
-"""hero.llm against the REAL Anthropic API (real-call tests are marked ``live``; run with ``-m live``) (workspace header, forced tool-use, pricing, budget).
+"""hero.llm against the REAL router0 gateway (real-call tests are marked ``live``; run with ``-m live``) (tool use, pricing, budget).
 
-Structure-only assertions on real outputs. The budget tests never reach Anthropic."""
+Structure-only assertions on real outputs. The budget tests never reach router0."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from hero.config import get_settings
 from hero.db import repo
 from hero.db.repo import SegmentCreate
-from hero.llm.anthropic_client import AnthropicClient
+from hero.llm.openai_compat_client import OpenAICompatClient
 from hero.llm.budget import BudgetGuard
 from hero.llm.errors import BudgetExceeded, UpstreamError
 from hero.llm.pricing import load_price_table
@@ -38,9 +38,9 @@ def run_id(test_db):
                                            error={"code": "test", "message": "test run retired", "step": "test"}))
 
 
-def _client(settings=None) -> AnthropicClient:
+def _client(settings=None) -> OpenAICompatClient:
     settings = settings or get_settings()
-    return AnthropicClient(settings, BudgetGuard(settings), load_price_table(settings))
+    return OpenAICompatClient(settings, BudgetGuard(settings), load_price_table(settings))
 
 
 def _red_square() -> Image.Image:
@@ -80,7 +80,7 @@ def test_vision_json_returns_schema_valid_object_priced_and_recorded(run_id):
 def test_budget_guard_blocks_call_that_would_exceed_total_before_any_request(run_id, monkeypatch):
     settings = get_settings()
     guard = BudgetGuard(settings, total_spent_fn=lambda: settings.claude_budget_usd - 0.0001)
-    client = AnthropicClient(settings, guard, load_price_table(settings))
+    client = OpenAICompatClient(settings, guard, load_price_table(settings))
 
     with pytest.raises(BudgetExceeded) as exc:
         client.vision_json(run_id=run_id, step="blocked", images=[], prompt="hi", schema=ColourReport,
@@ -115,13 +115,13 @@ def test_unknown_model_slug_is_refused_before_the_request(run_id):
 
 @pytest.mark.live
 def test_wrong_api_key_surfaces_as_actionable_upstream_error_and_records_failed_call(run_id):
-    settings = get_settings().model_copy(update={"anthropic_api_key": type(get_settings().anthropic_api_key)("sk-ant-invalid")})
+    settings = get_settings().model_copy(update={"llm_api_key": type(get_settings().llm_api_key)("r0-invalid")})
 
     with pytest.raises(UpstreamError) as exc:
         _client(settings).vision_json(run_id=run_id, step="bad_key", images=[], prompt="hi", schema=ColourReport,
                                       model=settings.vision_model, prompt_name="test", max_tokens=50)
 
-    assert "HERO_ANTHROPIC_API_KEY" in exc.value.message
+    assert "HERO_LLM_API_KEY" in exc.value.message
     calls = repo.list_llm_calls(run_id)
     assert len(calls) == 1 and calls[0].ok is False and calls[0].cost_usd == 0.0
 

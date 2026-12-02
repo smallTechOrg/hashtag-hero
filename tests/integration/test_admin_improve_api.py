@@ -417,13 +417,13 @@ def test_regenerate_remerge_lists_observations_that_need_generate(app_client, au
 
 def test_regenerate_never_touches_the_llm_or_google_clients(app_client, auth, fake_recompile, monkeypatch):
     import hero.imagery.google as google
-    import hero.llm.anthropic_client as anth
+    import hero.llm.openai_compat_client as llm
 
     def boom(*a, **k):
         raise AssertionError("regenerate must not construct a paid client")
 
     monkeypatch.setattr(google.GoogleImagery, "__init__", boom)
-    monkeypatch.setattr(anth, "AnthropicClient", boom, raising=False)
+    monkeypatch.setattr(llm, "OpenAICompatClient", boom, raising=False)
     seg = new_segment("Regen guard")
     assert app_client.post(f"/api/admin/segments/{seg.slug}/regenerate", headers=auth).status_code == 200
 
