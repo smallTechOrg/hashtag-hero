@@ -22,7 +22,7 @@ gcloud sql users create hero --instance=hero --password='CHOOSE-A-PASSWORD'
 `.github/workflows/deploy-cloudrun.yml` builds the image, pushes it to Artifact Registry and deploys to Cloud Run
 (project `ai-agent-boilerplate0`, `us-central1`) on every push to `main` or the v0.1 feature branch, or by hand from
 the Actions tab. Auth is keyless (Workload Identity Federation, provider `hero-github`, service account
-`github-actions-deployer`). The service runs as its own account `hero-run` (Terraform in smallTechOrg/infra,
+`smalltech-deployer`). The service runs as its own account `hero-run` (Terraform in smallTechOrg/infra,
 `product_hero.tf`: log and metric writing, object read/write on the data bucket, read access to hero's secrets).
 The app's secrets live in Secret Manager and the deploy mounts them as environment variables (no plain values):
 `hero-admin-password` -> `HERO_ADMIN_PASSWORD`, `hero-database-url` -> `HERO_DATABASE_URL`, `hero-google-maps-key` ->
