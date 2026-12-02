@@ -1,0 +1,68 @@
+# Deploys #hero to Cloud Run automatically on every push to main or the v0.1 feature branch, after the tests pass.
+# Deployments go only through this workflow (push, or by hand: Actions -> deploy-cloud-run -> "Run workflow"); never deploy to GCP directly from a workstation.
+# Auth is keyless (Workload Identity Federation, provider `hero-github` in pool `github`, restricted to this repo).
+# The service runs as hero-run. Its secrets are Secret Manager secrets that deploy/cloudrun.sh mounts (hero-admin-password,
+# hero-database-url, hero-google-maps-key, and the router0 key hero-router0-api-key as HERO_LLM_API_KEY); none are
+# GitHub secrets.
+# hero calls Claude through router0 (HERO_LLM_BASE_URL, HERO_LLM_MODEL below); router0 is its only LLM provider.
+name: deploy-cloud-run
+on:
+  push:
+    branches: [main, feature/hero-20261029-1915-v0.1]
+    paths-ignore: ["docs/**", "spec/**", "*.md"]
+  workflow_dispatch: {}
+concurrency: { group: cloud-run, cancel-in-progress: false }
+permissions: { contents: read, id-token: write }
+env:
+  WORKLOAD_IDENTITY_PROVIDER: projects/870371939888/locations/global/workloadIdentityPools/github/providers/hero-github
+  DEPLOY_SERVICE_ACCOUNT: smalltech-deployer@ai-agent-boilerplate0.iam.gserviceaccount.com
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    env:
+      # Throwaway values: config requires them to be present; no test spends money (live tests are skipped).
+      HERO_ADMIN_PASSWORD: ci-admin-password
+      HERO_LLM_API_KEY: ci-dummy
+      HERO_GOOGLE_MAPS_API_KEY: ci-dummy
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12.5"  # must match .python-version: exports embed the exact Python version
+      - run: uv sync --frozen
+      - name: Unit + integration tests
+        run: uv run pytest tests/unit tests/integration -q
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Build and deploy
+        env:
+          PROJECT: ai-agent-boilerplate0
+          REGION: us-central1
+          BUCKET: hero-data-ai-agent-boilerplate0
+          HERO_LLM_BASE_URL: https://api.router0.smalltech.in/v1
+          HERO_LLM_MODEL: claude-sonnet-5-5
+        run: ./deploy/cloudrun.sh
+      - name: Health check
+        run: |
+          EXPECTED=router0  # hero's only LLM provider
+          URL=$(gcloud run services describe hero --region us-central1 --format 'value(status.url)')
+          for i in 1 2 3 4 5 6; do
+            if LLM=$(curl -fsS -m 60 "$URL/api/health" | python3 -c 'import json, sys; print(json.load(sys.stdin)["data"]["llm"])'); then
+              echo "healthy, llm=$LLM (expected $EXPECTED)"; [ "$LLM" = "$EXPECTED" ] && exit 0
+              echo "provider mismatch"; exit 1
+            fi
+            sleep 10
+          done
+          echo "health check failed"; exit 1
