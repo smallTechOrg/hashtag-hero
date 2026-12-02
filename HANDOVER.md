@@ -16,6 +16,13 @@ Make the **entire environment realistic, including the obstacles** (they must lo
 ## Keys and spend
 GitHub repo secrets are set on smallTechOrg/her0: `HERO_ANTHROPIC_API_KEY`, `HERO_ANTHROPIC_WORKSPACE_ID`, `HERO_GOOGLE_MAPS_API_KEY` (plus none for admin password). The repo is PUBLIC: never print secrets, never commit imagery or `data/`. The user has NOT set a spending limit for the cloud session: make no paid Claude/Google calls until they give one (ask them). `HERO_CLAUDE_BUDGET_USD` counts per `data/hero.db`, so a fresh cloud db starts at 0 spent; set it to the agreed limit.
 
+## LLM provider (2026-12-02)
+hero can call router0 (smallTech's OpenAI-compatible gateway) instead of Anthropic: `src/hero/llm/openai_compat_client.py`,
+chosen by `src/hero/llm/factory.py` when `HERO_LLM_BASE_URL`, `HERO_LLM_MODEL` and `HERO_LLM_API_KEY` are all set. Production
+runs as service account `hero-run` and still uses Anthropic until the Secret Manager secret `hero-router0-api-key` gets
+a version and the deploy workflow runs; steps in `docs/deploy-cloud-run.md` ("switching to router0"). `GET /api/health`
+says which provider is live (`llm`).
+
 ## Real Bellandur data
 Packaged locally by the user at `her0-bellandur-data.zip` (hero.db, imagery, crops, osm, geocode, exports for bellandur-main-road-n-2 and -n-3). Not in git (public repo, Google imagery). User shares it via private Drive link. Unzip into the repo so you get `data/`, then run alembic + recompile.
 
@@ -23,7 +30,7 @@ Packaged locally by the user at `her0-bellandur-data.zip` (hero.db, imagery, cro
 `data/` is gitignored (157 MB: `hero.db`, `imagery/`, `crops/`, `previews/`, `exports/`). `.env` and `frontend/vendor/` are also ignored.
 - Local machine holds the real data. For a cloud session either copy `data/` over, or regenerate (costs Claude and Google credits).
 - `uv run python -m hero.tools.vendor_three` restores `frontend/vendor/`.
-- Env var names are in `.env.example`. Needed: `HERO_ANTHROPIC_API_KEY`, `HERO_ANTHROPIC_WORKSPACE_ID` (without it the API returns 400 "not scoped to a workspace"), `HERO_GOOGLE_MAPS_API_KEY`, `HERO_ADMIN_PASSWORD`, `HERO_CLAUDE_BUDGET_USD=50`. Never commit keys.
+- Env var names are in `.env.example`. Needed: `HERO_ANTHROPIC_API_KEY`, `HERO_ANTHROPIC_WORKSPACE_ID` (without it the API returns 400 "not scoped to a workspace"), or instead the three `HERO_LLM_*` gateway variables; plus `HERO_GOOGLE_MAPS_API_KEY`, `HERO_ADMIN_PASSWORD`, `HERO_CLAUDE_BUDGET_USD=50`. Never commit keys.
 - Cloud session cannot test on the user's phone or local server. The user tests locally.
 
 ## Run it

@@ -20,7 +20,7 @@ from hero.db import repo
 from hero.db.repo import RunUpdate, SegmentUpdate, StepRecord
 from hero.imagery.cache import ImageryCache
 from hero.imagery.google import GoogleImagery
-from hero.llm.anthropic_client import AnthropicClient
+from hero.llm.factory import make_llm_client
 from hero.llm.budget import BudgetGuard
 from hero.llm.errors import BudgetExceeded, SchemaValidationError, UpstreamError
 from hero.llm.pricing import load_price_table
@@ -178,7 +178,7 @@ def build_context(run_id: str, settings=None) -> PipelineContext:
     guard = BudgetGuard(settings)
     data_dir = settings.data_dir_abs
     return PipelineContext(
-        settings=settings, run_id=run_id, llm=AnthropicClient(settings, guard, prices),
+        settings=settings, run_id=run_id, llm=make_llm_client(settings, guard, prices),
         google=GoogleImagery(settings, ImageryCache(data_dir / "imagery"), run_id),
         osm_cache=ImageryCache(data_dir / "osm"), data_dir=data_dir,
     )

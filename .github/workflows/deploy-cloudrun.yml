@@ -1,8 +1,10 @@
 # Deploys #hero to Cloud Run automatically on every push to main or the v0.1 feature branch, after the tests pass.
 # Deployments go only through this workflow (push, or by hand: Actions -> deploy-cloud-run -> "Run workflow"); never deploy to GCP directly from a workstation.
 # Auth is keyless (Workload Identity Federation, provider `hero-github` in pool `github`, restricted to this repo).
-# The app's secrets live only in GitHub repository secrets: HERO_ANTHROPIC_API_KEY, HERO_ANTHROPIC_WORKSPACE_ID,
-# HERO_GOOGLE_MAPS_API_KEY, HERO_ADMIN_PASSWORD, HERO_DATABASE_URL.
+# The service runs as hero-run. Secrets: GitHub repository secrets HERO_GOOGLE_MAPS_API_KEY, HERO_ADMIN_PASSWORD,
+# HERO_DATABASE_URL and (while hero calls Anthropic directly) HERO_ANTHROPIC_API_KEY, HERO_ANTHROPIC_WORKSPACE_ID.
+# The router0 key is the Secret Manager secret hero-router0-api-key: once it has a version, the next run of this
+# workflow mounts it and hero calls router0 (HERO_LLM_BASE_URL, HERO_LLM_MODEL below) instead of Anthropic.
 name: deploy-cloud-run
 on:
   push:
@@ -55,9 +57,22 @@ jobs:
           HERO_GOOGLE_MAPS_API_KEY: ${{ secrets.HERO_GOOGLE_MAPS_API_KEY }}
           HERO_ADMIN_PASSWORD: ${{ secrets.HERO_ADMIN_PASSWORD }}
           HERO_DATABASE_URL: ${{ secrets.HERO_DATABASE_URL }}
+          HERO_LLM_BASE_URL: https://api.router0.smalltech.in/v1
+          HERO_LLM_MODEL: claude-sonnet-5-5
         run: ./deploy/cloudrun.sh
       - name: Health check
         run: |
+          # Expected provider: router0 when the key is mounted (names only are read, never values).
+          MOUNTED=$(gcloud run services describe hero --region us-central1 --format json | python3 -c 'import json, sys
+          env = json.load(sys.stdin)["spec"]["template"]["spec"]["containers"][0].get("env", [])
+          print(any(e["name"] == "HERO_LLM_API_KEY" and "valueFrom" in e for e in env))')
+          EXPECTED=$([ "$MOUNTED" = True ] && echo openai_compatible || echo anthropic)
           URL=$(gcloud run services describe hero --region us-central1 --format 'value(status.url)')
-          for i in 1 2 3 4 5 6; do curl -fsS -m 60 -o /dev/null "$URL/api/health" && echo healthy && exit 0; sleep 10; done
+          for i in 1 2 3 4 5 6; do
+            if LLM=$(curl -fsS -m 60 "$URL/api/health" | python3 -c 'import json, sys; print(json.load(sys.stdin)["data"]["llm"])'); then
+              echo "healthy, llm=$LLM (expected $EXPECTED)"; [ "$LLM" = "$EXPECTED" ] && exit 0
+              echo "provider mismatch"; exit 1
+            fi
+            sleep 10
+          done
           echo "health check failed"; exit 1

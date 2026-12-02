@@ -18,7 +18,7 @@ Every response echoes `X-Request-Id`.
 ## Public
 
 ### `GET /api/health`
-`{ok, data: {status: "ok", version, db: "ok"}}`.
+`{ok, data: {status: "ok", version, db: "ok", llm: "anthropic" | "openai_compatible"}}` (`llm`: the provider generation uses).
 
 ### `GET /api/segments`
 Ready segments, newest first.

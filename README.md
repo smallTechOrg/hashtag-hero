@@ -169,8 +169,11 @@ Copy `.env.example` to `.env`; every variable is documented inline there. Prefix
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `HERO_ANTHROPIC_API_KEY` | yes | - | Anthropic key for the vision + review passes |
-| `HERO_ANTHROPIC_WORKSPACE_ID` | yes | - | Workspace the key is scoped to (`anthropic-workspace-id` header) |
+| `HERO_ANTHROPIC_API_KEY` | yes, unless the gateway is on | - | Anthropic key for the vision + review passes |
+| `HERO_ANTHROPIC_WORKSPACE_ID` | yes, unless the gateway is on | - | Workspace the key is scoped to (`anthropic-workspace-id` header) |
+| `HERO_LLM_BASE_URL` | no | - | OpenAI-compatible gateway (router0), e.g. `https://api.router0.smalltech.in/v1` |
+| `HERO_LLM_MODEL` | no | - | Gateway model used for hero's default model, e.g. `claude-sonnet-5-5` (must be in `prices.json`) |
+| `HERO_LLM_API_KEY` | no | - | Gateway key (router0 service token). The gateway is used only when all three `HERO_LLM_*` are set |
 | `HERO_GOOGLE_MAPS_API_KEY` | yes | - | Google Maps Platform key (Static Maps + Street View Static enabled) |
 | `HERO_ADMIN_PASSWORD` | yes | - | Admin area password (`X-Hero-Admin-Password` header) |
 | `HERO_CLAUDE_BUDGET_USD` | no | `50` | Hard stop for cumulative generation spend |
@@ -197,6 +200,17 @@ Copy `.env.example` to `.env`; every variable is documented inline there. Prefix
 | `HERO_LOG_LEVEL` | no | `INFO` | Log level |
 
 `HERO_TEST_DATABASE_URL` is a base name: tests use `data/hero_test_<pid>.db`, so concurrent test runs never share a file.
+
+### LLM provider: Anthropic or router0
+
+With `HERO_LLM_BASE_URL`, `HERO_LLM_MODEL` and `HERO_LLM_API_KEY` all set (non-blank), every vision and review call goes
+to the OpenAI-compatible gateway (`POST {base}/chat/completions`, `src/hero/llm/openai_compat_client.py`) instead of
+Anthropic; leave any of them empty and hero calls Anthropic directly as before. `GET /api/health` reports which
+(`"llm": "anthropic"` or `"openai_compatible"`), as does the admin status. Through the gateway, images are sent as
+`image_url` data-URL parts, structured output uses `auto_tool` (`tool_choice: "auto"`) or `json_text` (`auto` starts at
+`auto_tool`), and `usage.prompt_tokens` / `completion_tokens` are priced from `prices.json` into the same `llm_calls`
+ledger, so `HERO_CLAUDE_BUDGET_USD` keeps working. `HERO_LLM_MODEL` replaces the configured default model; a model picked
+per run in the admin dropdown is sent unchanged. `uv run python -m hero.tools.check_keys` checks whichever provider is on.
 
 ## API
 
@@ -309,4 +323,4 @@ client uses the non-forced modes for it (see `NOTES.md`). `claude-sonnet-4-5` re
 
 ## Running it in the cloud
 
-Cloud Run + a GCS bucket for the files + Cloud SQL for the database: see `docs/deploy-cloud-run.md` (`deploy/cloudrun.sh`, `.github/workflows/deploy-cloudrun.yml`).
+Cloud Run + a GCS bucket for the files + Cloud SQL for the database: see `docs/deploy-cloud-run.md` (`deploy/cloudrun.sh`, `.github/workflows/deploy-cloudrun.yml`). The service runs as its own account `hero-run`; production switches to router0 when the Secret Manager secret `hero-router0-api-key` gets a version and the deploy workflow runs (steps in that file).

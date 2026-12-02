@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 
 from hero.config import STRUCTURED_MODES, ConfigError, get_settings
 from hero.llm.anthropic_client import AnthropicClient
+from hero.llm.factory import make_llm_client
 from hero.llm.budget import BudgetGuard
 from hero.llm.errors import BudgetExceeded, SchemaValidationError, UnknownModelError, UpstreamError
 from hero.llm.pricing import load_price_table
@@ -120,7 +121,8 @@ def main(argv: list[str] | None = None) -> int:
     schema, schema_name = load_schema()
     guard = _ProbeGuard(settings, PROBE_CAP_USD, args.max_calls)
     table = load_price_table(settings)
-    client = AnthropicClient(settings, guard, table)
+    client = make_llm_client(settings, guard, table)
+    print(f"provider: {settings.llm_provider}")
     run_id = "check-structured"
     print(f"schema: {schema_name}")
     print(f"{'model':<22}{'mode':<13}{'ok':<6}{'cost_usd':<11}detail")
