@@ -25,8 +25,8 @@ the Actions tab. Auth is keyless (Workload Identity Federation, provider `hero-g
 `github-actions-deployer`). The service runs as its own account `hero-run` (Terraform in smallTechOrg/infra,
 `product_hero.tf`: log and metric writing, object read/write on the data bucket, read access to `hero-router0-api-key`).
 The app's secrets live in GitHub repository secrets and are passed to the service as plain environment variables:
-`HERO_GOOGLE_MAPS_API_KEY`, `HERO_ADMIN_PASSWORD`, `HERO_DATABASE_URL` and, while hero calls Anthropic directly,
-`HERO_ANTHROPIC_API_KEY`, `HERO_ANTHROPIC_WORKSPACE_ID`. To deploy from a shell instead, export those and run
+`HERO_GOOGLE_MAPS_API_KEY`, `HERO_ADMIN_PASSWORD`, `HERO_DATABASE_URL`. Since 2026-12-02 production calls Claude through
+router0 and has no Anthropic keys (`HERO_ANTHROPIC_*` were removed). To deploy from a shell instead, export those and run
 `PROJECT=... REGION=us-central1 BUCKET=... ./deploy/cloudrun.sh`.
 
 ## LLM provider: switching to router0
@@ -48,8 +48,9 @@ The workflow's health check prints the provider (`llm=anthropic` or `llm=openai_
    (`gh secret delete NAME -R smallTechOrg/her0`) and run the workflow again; the deploy then no longer writes them, so
    they leave the service. Revoke that Anthropic key in the Anthropic console.
 
-Back to Anthropic: disable the newest version (`gcloud secrets versions disable N --secret hero-router0-api-key`) and
-run the workflow. That needs the two Anthropic secrets, so keep them until step 5.
+Back to Anthropic: add `HERO_ANTHROPIC_API_KEY` / `HERO_ANTHROPIC_WORKSPACE_ID` back as GitHub secrets and to the deploy
+step's `env` in the workflow, disable the newest version (`gcloud secrets versions disable N --secret hero-router0-api-key`)
+and run the workflow. Steps 1 to 5 were done on 2026-12-02.
 
 The service runs single instance that scales to zero (`--min-instances 0 --max-instances 1`) on request-based billing (`--cpu-throttling`, no startup CPU boost via `--no-cpu-boost`), so CPU is only allocated while a request is being served; the fusion
 runs are in-process background tasks, so keep an admin request open for their duration (or move them to a job); the request timeout is one hour for the long

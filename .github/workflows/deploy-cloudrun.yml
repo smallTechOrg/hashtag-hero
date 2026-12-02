@@ -2,9 +2,8 @@
 # Deployments go only through this workflow (push, or by hand: Actions -> deploy-cloud-run -> "Run workflow"); never deploy to GCP directly from a workstation.
 # Auth is keyless (Workload Identity Federation, provider `hero-github` in pool `github`, restricted to this repo).
 # The service runs as hero-run. Secrets: GitHub repository secrets HERO_GOOGLE_MAPS_API_KEY, HERO_ADMIN_PASSWORD,
-# HERO_DATABASE_URL and (while hero calls Anthropic directly) HERO_ANTHROPIC_API_KEY, HERO_ANTHROPIC_WORKSPACE_ID.
-# The router0 key is the Secret Manager secret hero-router0-api-key: once it has a version, the next run of this
-# workflow mounts it and hero calls router0 (HERO_LLM_BASE_URL, HERO_LLM_MODEL below) instead of Anthropic.
+# HERO_DATABASE_URL; the router0 key is the Secret Manager secret hero-router0-api-key, mounted as HERO_LLM_API_KEY.
+# hero calls Claude through router0 (HERO_LLM_BASE_URL, HERO_LLM_MODEL below); it no longer has Anthropic keys.
 name: deploy-cloud-run
 on:
   push:
@@ -52,8 +51,6 @@ jobs:
           PROJECT: ai-agent-boilerplate0
           REGION: us-central1
           BUCKET: hero-data-ai-agent-boilerplate0
-          HERO_ANTHROPIC_API_KEY: ${{ secrets.HERO_ANTHROPIC_API_KEY }}
-          HERO_ANTHROPIC_WORKSPACE_ID: ${{ secrets.HERO_ANTHROPIC_WORKSPACE_ID }}
           HERO_GOOGLE_MAPS_API_KEY: ${{ secrets.HERO_GOOGLE_MAPS_API_KEY }}
           HERO_ADMIN_PASSWORD: ${{ secrets.HERO_ADMIN_PASSWORD }}
           HERO_DATABASE_URL: ${{ secrets.HERO_DATABASE_URL }}
