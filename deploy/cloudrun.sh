@@ -6,10 +6,10 @@
 # mounted as environment variables (never passed as plain values): hero-admin-password -> HERO_ADMIN_PASSWORD,
 # hero-database-url -> HERO_DATABASE_URL, hero-google-maps-key -> HERO_GOOGLE_MAPS_API_KEY. hero-run can read them
 # (smallTechOrg/infra). To change one, add a version to the secret and deploy again.
-# LLM provider: if the Secret Manager secret LLM_SECRET (default hero-router0-api-key) has an enabled newest version, it
-# is mounted as HERO_LLM_API_KEY and, with HERO_LLM_BASE_URL and HERO_LLM_MODEL, hero calls router0 instead of
-# Anthropic; the Anthropic variables are then optional. With no such version nothing is mounted and hero calls
-# Anthropic directly (HERO_ANTHROPIC_* required). Adding a version takes effect on the next deploy.
+# LLM provider: router0. The Secret Manager secret LLM_SECRET (default hero-router0-api-key) must have an enabled newest
+# version; it is mounted as HERO_LLM_API_KEY and used with HERO_LLM_BASE_URL and HERO_LLM_MODEL. There is no direct
+# Anthropic fallback any more: it passed HERO_ANTHROPIC_API_KEY as a plain env var, readable by anyone who can view the
+# service. Adding a version takes effect on the next deploy.
 # The database URL looks like  postgresql+psycopg://hero:PASSWORD@PRIVATE_IP:5432/hero
 set -euo pipefail
 : "${PROJECT:?set PROJECT}" "${REGION:=us-central1}" "${BUCKET:?set BUCKET (GCS bucket for /data)}"
@@ -24,15 +24,12 @@ export HERO_LLM_MODEL="${HERO_LLM_MODEL:-claude-sonnet-5-5}"
 # Newest version's state (empty when the secret has no versions). A permission or API error stops the deploy.
 LLM_KEY_STATE="$(gcloud --project "$PROJECT" secrets versions list "$LLM_SECRET" --sort-by=~createTime --limit=1 \
   --format='value(state)' | tr '[:lower:]' '[:upper:]')"  # gcloud prints "enabled"; the API says ENABLED
-if [ "$LLM_KEY_STATE" = "ENABLED" ]; then
-  echo "LLM provider: router0 (${LLM_SECRET}:latest mounted as HERO_LLM_API_KEY)"
-  SECRET_ARGS=(--set-secrets "${APP_SECRETS},HERO_LLM_API_KEY=${LLM_SECRET}:latest")
-else
-  echo "LLM provider: Anthropic (${LLM_SECRET} has no enabled newest version)"
-  : "${HERO_ANTHROPIC_API_KEY:?required while ${LLM_SECRET} has no version}" \
-    "${HERO_ANTHROPIC_WORKSPACE_ID:?required while ${LLM_SECRET} has no version}"
-  SECRET_ARGS=(--set-secrets "${APP_SECRETS}")
+if [ "$LLM_KEY_STATE" != "ENABLED" ]; then
+  echo "ERROR: ${LLM_SECRET} has no enabled newest version; add hero's router0 token as a version first" >&2
+  exit 1
 fi
+echo "LLM provider: router0 (${LLM_SECRET}:latest mounted as HERO_LLM_API_KEY)"
+SECRET_ARGS=(--set-secrets "${APP_SECRETS},HERO_LLM_API_KEY=${LLM_SECRET}:latest")
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT}/hero/hero:$(git rev-parse --short HEAD)"
 
 gcloud --project "$PROJECT" artifacts repositories describe hero --location "$REGION" >/dev/null 2>&1 \
@@ -47,8 +44,6 @@ python3 - "$ENV_FILE" <<'PY'
 import json, os, sys
 keys = ["HERO_LLM_BASE_URL", "HERO_LLM_MODEL"]  # no secrets here: they are mounted from Secret Manager
 env = {k: os.environ[k] for k in keys}
-# Optional once router0 is in use: written only when set.
-env.update({k: os.environ[k] for k in ["HERO_ANTHROPIC_API_KEY", "HERO_ANTHROPIC_WORKSPACE_ID"] if os.environ.get(k)})
 env.update(HERO_DATA_DIR="/data", HERO_CLAUDE_BUDGET_USD=os.environ.get("HERO_CLAUDE_BUDGET_USD", "50"), HERO_LOG_LEVEL="INFO")
 open(sys.argv[1], "w").write("\n".join(f"{k}: {json.dumps(v)}" for k, v in env.items()) + "\n")
 PY
