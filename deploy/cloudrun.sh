@@ -22,7 +22,7 @@ export HERO_LLM_MODEL="${HERO_LLM_MODEL:-claude-sonnet-5-5}"
 
 # Newest version's state (empty when the secret has no versions). A permission or API error stops the deploy.
 LLM_KEY_STATE="$(gcloud --project "$PROJECT" secrets versions list "$LLM_SECRET" --sort-by=~createTime --limit=1 \
-  --format='value(state)')"
+  --format='value(state)' | tr '[:lower:]' '[:upper:]')"  # gcloud prints "enabled"; the API says ENABLED
 if [ "$LLM_KEY_STATE" = "ENABLED" ]; then
   echo "LLM provider: router0 (${LLM_SECRET}:latest mounted as HERO_LLM_API_KEY)"
   SECRET_ARGS=(--set-secrets "HERO_LLM_API_KEY=${LLM_SECRET}:latest")
